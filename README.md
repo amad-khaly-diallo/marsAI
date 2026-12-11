@@ -1,28 +1,81 @@
-# MarsAI
+# marsAI
 
-Plateforme de festival de films full-stack.
+Plateforme web d'un festival international de courts métrages réalisés avec l'IA. Les réalisateurs soumettent leur film, l'équipe du festival les modère et les note, puis le site présente la sélection et les lauréats.
 
-## Prerequis
+🔗 **Site en ligne :** https://marsai.vercel.app
 
-- [Docker](https://www.docker.com/) et Docker Compose
-- [Node.js](https://nodejs.org/) v18+
-- npm
+Projet réalisé en équipe de 5, organisé en tickets et en branches par fonctionnalité.
 
-## Demarrage en developpement
+## Fonctionnalités
 
-### 1. Base de donnees (Docker)
+**Côté public**
+- **Soumission de film** : fiche réalisateur, film (titres, synopsis en langue originale et en anglais), collaborateurs, tags, images et **déclaration d'usage de l'IA** (type d'œuvre, outils utilisés, méthode).
+- **Envoi de la vidéo** vers un stockage S3 (Scaleway), par URL présignée ou par le serveur, puis publication automatique sur YouTube en non répertorié.
+- **Site qui change selon la phase du festival** : appel à films (phase 1), sélection et programme (phase 2), lauréats et bilan (phase 3), avec compte à rebours.
+- Galerie et page détail des films, jury, partenaires, contact, inscription à la newsletter.
+- Site bilingue **français / anglais**, bandeau cookies, Google Analytics, balises SEO et sitemap.
+
+**Côté administration**
+- Connexion par JWT, deux rôles : `admin` et `super_admin`.
+- Répartition des films entre les membres du comité, avis et note pour chaque film, « drapeau vert » pour signaler ses coups de cœur.
+- Décision finale par le super admin : statut du film (sélectionné, accepté, refusé, avec motif) et désignation des lauréats.
+- Gestion du jury, des partenaires, des administrateurs et de la phase du festival (réservée au super admin).
+- Envoi de newsletters via Brevo et tableau de bord statistique.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Visiteur / réalisateur] --> F[Front React<br/>Vercel]
+    A[Admin / super admin] --> F
+    F -->|API REST + JWT| B[API Express<br/>Render]
+    B --> DB[(MariaDB / TiDB Cloud)]
+    B --> S3[(Scaleway S3<br/>vidéos et images)]
+    B -->|upload + suivi du statut| YT[YouTube Data API]
+    B -->|emails et newsletters| BR[Brevo]
+```
+
+Points techniques :
+- **API en couches** : routes, contrôleurs, services, middlewares. Requêtes SQL paramétrées (`mysql2`) et transactions pour les écritures liées.
+- **Traitement en arrière-plan** : la vidéo est d'abord enregistrée sur S3, l'email de confirmation part tout de suite, et l'upload YouTube se fait ensuite. Un worker périodique vérifie le statut des vidéos sur YouTube.
+- **Accès selon la phase** : un middleware n'ouvre certaines routes (soumission en phase 1, liste des films et du jury ensuite) que pendant la bonne phase du festival. Le super admin n'est pas limité.
+- **Sécurité** : Helmet, CORS restreint aux domaines autorisés, limitation de débit (général, connexion, soumission, contact), mots de passe hachés avec bcrypt, connexion TLS à la base en production.
+
+## Stack
+
+| | |
+|---|---|
+| Front | React 19, React Router 7, Tailwind CSS, Framer Motion, i18next |
+| Back | Node.js, Express, JWT, bcrypt, Multer, Helmet, express-rate-limit |
+| Données | MariaDB 11 (local), TiDB Cloud (production) |
+| Services | Scaleway S3 (AWS SDK v3), YouTube Data API, Brevo |
+| Déploiement | Vercel (front), Render (API), Docker Compose (base locale) |
+| Contenu | Sanity Studio pendant le développement, contenu figé ensuite dans le front |
+
+## Lancer le projet en local
+
+### Prérequis
+
+- Docker et Docker Compose
+- Node.js 18 ou plus, npm
+
+### 1. Base de données
 
 ```bash
 docker-compose up -d
 ```
 
-Cela demarre :
-- MariaDB sur le port `3306`
-- phpMyAdmin sur `http://localhost:8080` (user: `festivalAi`, password: `festivalAi`)
+Cela démarre MariaDB sur le port `3306` et phpMyAdmin sur http://localhost:8080 (utilisateur `festivalAi`, mot de passe `festivalAi`).
+
+Importer ensuite le schéma :
+
+```bash
+docker exec -i mariadb mariadb -ufestivalAi -pfestivalAi marsAi < database/marsAi.sql
+```
 
 ### 2. Variables d'environnement
 
-Cree un fichier `backend/.env` en te basant sur l'exemple suivant :
+Créer `backend/.env` :
 
 ```env
 PORT=5000
@@ -64,13 +117,13 @@ CONTACT_RECIPIENT_EMAIL=
 CONTACT_EMAIL=
 ```
 
-Cree un fichier `frontend/.env` :
+Créer `frontend/.env` :
 
 ```env
 REACT_APP_API_URL=http://localhost:5000
 ```
 
-### 3. Backend
+### 3. API
 
 ```bash
 cd backend
@@ -78,9 +131,9 @@ npm install
 npm run dev
 ```
 
-Le serveur demarre sur `http://localhost:5000`.
+L'API démarre sur http://localhost:5000 (`/api/health` pour vérifier).
 
-### 4. Frontend
+### 4. Front
 
 ```bash
 cd frontend
@@ -88,11 +141,11 @@ npm install
 npm start
 ```
 
-L'application demarre sur `http://localhost:3000`.
+Le site démarre sur http://localhost:3000.
 
-### 5. Sanity CMS (optionnel)
+### 5. Sanity Studio (optionnel)
 
-Le dossier `cms-sanity/` contient toujours le Studio Sanity utilise pendant le developpement, mais l'application deployee ne depend plus du CMS a l'execution : le contenu qui etait recupere depuis Sanity a ete fige en donnees statiques dans `frontend/src/content/`. Le Studio reste disponible localement si besoin :
+Le dossier `cms-sanity/` contient le Studio Sanity utilisé pendant le développement. Le site déployé n'en dépend plus : son contenu a été figé en données statiques dans `frontend/src/content/`.
 
 ```bash
 cd cms-sanity
@@ -100,19 +153,19 @@ npm install
 npm run dev
 ```
 
-## Schema de base de donnees
+## Structure
 
-Le fichier `database/marsAi.sql` contient le dump complet du schema. Importe-le via phpMyAdmin ou avec la commande suivante :
-
-```bash
-docker exec -i mariadb mariadb -ufestivalAi -pfestivalAi marsAi < database/marsAi.sql
 ```
-
-## Stack technique
-
-- **Frontend** : React 19, Tailwind CSS
-- **Backend** : Node.js, Express.js
-- **Base de donnees** : MariaDB 11 (via Docker)
-- **Stockage** : Scaleway S3
-- **Email** : Brevo (SMTP)
-- **Video** : YouTube API
+backend/
+  Routes/        une route par ressource (films, jury, partenaires, phase…)
+  Controllers/   lecture de la requête, appel du service, réponse
+  Services/      logique métier, SQL, S3, YouTube, emails
+  Middlewares/   authentification, rôles, phase du festival, upload, erreurs
+  Jobs/          worker de suivi des vidéos YouTube
+frontend/
+  src/pages/     pages du site public et de l'administration
+  src/components/
+  src/i18n/      traductions fr et en
+cms-sanity/      schémas du Studio Sanity
+database/        schéma SQL complet
+```
